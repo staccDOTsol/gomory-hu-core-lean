@@ -1,0 +1,48 @@
+name: Verify Gomory-Hu
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: self-hosted
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify integrity before running repository code
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Use Lean 4.37.1 from PATH or install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin='leanprover/lean4:v4.37.1'
+          test "$(cat lean-toolchain)" = "$pin"
+          if command -v lean >/dev/null && [[ "$(lean --short-version)" == 4.37.1 ]]; then
+            echo 'Using Lean 4.37.1 from PATH'
+          else
+            if ! command -v elan >/dev/null; then
+              sudo -n apt-get update -qq
+              sudo -n apt-get install -y --no-install-recommends elan zstd
+            fi
+            elan toolchain install "$pin"
+            lean_bin="$(ELAN_TOOLCHAIN="$pin" elan which lean)"
+            export PATH="$(dirname "$lean_bin"):$PATH"
+            dirname "$lean_bin" >> "$GITHUB_PATH"
+          fi
+          test "$(lean --short-version)" = 4.37.1
+          lean --version
+      - name: Check the compiled inventory, exact axioms and worked examples
+        run: python3 -I -B scripts/verify.py
+      - name: Verify integrity and reject checkout changes
+        if: always()
+        run: |
+          sha256sum --check --strict SHA256SUMS.txt
+          git diff --exit-code HEAD --
+          test -z "$(git ls-files --others --exclude-standard)"
